@@ -16,7 +16,6 @@ export function useVoiceChant(mantraText, onEachChant) {
 
   const mantraTextRef = useRef(mantraText);
   const onEachChantRef = useRef(onEachChant);
-  const processedResultIndexRef = useRef(0); // tracks which results we've already counted
 
   useEffect(() => {
     mantraTextRef.current = mantraText;
@@ -30,42 +29,42 @@ export function useVoiceChant(mantraText, onEachChant) {
     if (!isSupported) return;
 
     const recognition = new SpeechRecognitionAPI();
-    recognition.continuous = true;
+    recognition.continuous = false; // one phrase per session — more reliable than continuous mode
     recognition.interimResults = false;
     recognition.lang = "en-IN"; // change to "hi-IN" for Hindi/Sanskrit
 
     recognition.onresult = (event) => {
-      // Only process NEW final results we haven't counted yet
-      for (let i = processedResultIndexRef.current; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (!result.isFinal) continue;
+      const last = event.results[event.results.length - 1];
+      if (!last.isFinal) return;
 
-        const transcript = result[0].transcript;
-        setLastHeard(transcript);
+      const transcript = last[0].transcript;
+      setLastHeard(transcript);
 
-        const matches = countMantraOccurrences(transcript, mantraTextRef.current);
-
-        for (let m = 0; m < matches; m++) {
-          onEachChantRef.current();
-        }
-
-        processedResultIndexRef.current = i + 1;
+      const matches = countMantraOccurrences(transcript, mantraTextRef.current);
+      for (let m = 0; m < matches; m++) {
+        onEachChantRef.current();
       }
     };
 
     recognition.onerror = (event) => {
-      if (event.error === "no-speech") return;
+      if (event.error === "no-speech") return; // harmless, restart will handle it
       console.error("Voice chant error:", event.error);
       setError(event.error);
-      shouldContinueRef.current = false;
-      setIsListening(false);
     };
 
+    // Every session (whether it ended from a result, silence, or error) restarts
+    // if the user hasn't tapped stop — this keeps continuous listening alive reliably
     recognition.onend = () => {
       if (shouldContinueRef.current) {
-        try {
-          recognition.start();
-        } catch (e) {}
+        setTimeout(() => {
+          if (shouldContinueRef.current) {
+            try {
+              recognition.start();
+            } catch (e) {
+              // ignore "already started" race conditions
+            }
+          }
+        }, 150); // small delay avoids "recognition already started" errors
       } else {
         setIsListening(false);
       }
@@ -82,7 +81,6 @@ export function useVoiceChant(mantraText, onEachChant) {
   const start = useCallback(() => {
     if (!recognitionRef.current) return;
     setError(null);
-    processedResultIndexRef.current = 0; // reset counting for fresh session
     shouldContinueRef.current = true;
     recognitionRef.current.start();
     setIsListening(true);
